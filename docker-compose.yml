@@ -1,0 +1,101 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: gusto_db
+    environment:
+      - POSTGRES_DB=menu_system
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d menu_system"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  ingestion-job:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: gusto_ingestion
+    environment:
+      - EXCEL_FILE_PATH=/app/data/Kvitton.xls
+      - DUCKDB_PATH=/app/data/analytics.db
+      - DB_ENGINE=postgres
+      - DB_HOST=db
+      - DB_PORT=5432
+      - DB_NAME=menu_system
+      - DB_USER=postgres
+      - DB_PASSWORD=postgres
+    volumes:
+      - shared-data:/app/data
+      - shared-assets:/app/assets
+      # Mount the local Excel file directly from the host Downloads directory
+      - ~/Downloads/Kvitton.xls:/app/data/Kvitton.xls:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    command: >
+      sh -c "echo 'Running Ingestion parser...' &&
+             python ingestion/ingest.py &&
+             echo 'Syncing to DuckDB OLAP engine...' &&
+             python ingestion/sync_to_olap.py &&
+             echo 'Training ML demand models...' &&
+             python models/train.py &&
+             echo 'Pipeline run completed successfully!'"
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: gusto_backend
+    ports:
+      - "8000:8000"
+    environment:
+      - DUCKDB_PATH=/app/data/analytics.db
+      - MODEL_PATH=/app/assets/demand_model.pkl
+      - DB_ENGINE=postgres
+      - DB_HOST=db
+      - DB_PORT=5432
+      - DB_NAME=menu_system
+      - DB_USER=postgres
+      - DB_PASSWORD=postgres
+    volumes:
+      - shared-data:/app/data
+      - shared-assets:/app/assets
+    depends_on:
+      db:
+        condition: service_healthy
+      ingestion-job:
+        condition: service_completed_successfully
+    restart: on-failure
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: gusto_frontend
+    ports:
+      - "8501:8501"
+    environment:
+      - API_URL=http://backend:8000
+      - DUCKDB_PATH=/app/data/analytics.db
+      - MODEL_PATH=/app/assets/demand_model.pkl
+    volumes:
+      - shared-data:/app/data
+      - shared-assets:/app/assets
+    depends_on:
+      backend:
+        condition: service_started
+    restart: on-failure
+
+volumes:
+  pgdata:
+  shared-data:
+  shared-assets:

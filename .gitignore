@@ -1,0 +1,29 @@
+# Virtual Environment
+.venv/
+env/
+venv/
+ENV/
+
+# Python Cache
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+
+# Databases (OLTP & OLAP files)
+data/
+*.db
+
+# Local Serialized ML Weights
+assets/*.pkl
+
+# OS files
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# IDE Settings (excluding local settings, keeping workspace file if needed)
+.vscode/
+.idea/
+*.swp
